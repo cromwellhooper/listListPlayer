@@ -1,0 +1,722 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Programmable Sleep & Playlist Scheduler (Audio + MIDI)</title>
+  <style>
+    :root {
+      --bg: #121417;
+      --panel: #1b1f24;
+      --border: #2c323b;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --danger: #f85149;
+      --success: #3fb950;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 1.5rem;
+      max-width: 960px;
+      margin-inline: auto;
+    }
+    h1, h2, h3 { margin-top: 0; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem; }
+    @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem;
+      margin-bottom: 1rem;
+    }
+    .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.6rem; }
+    input, select, button {
+      background: #0d1117;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.45rem 0.7rem;
+      font-size: 0.9rem;
+    }
+    button { cursor: pointer; background: #21262d; }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #1f6feb; border-color: #388bfd; font-weight: 600; }
+    button.danger { color: var(--danger); }
+    .badge {
+      display: inline-block;
+      background: #262c36;
+      padding: 0.2rem 0.5rem;
+      border-radius: 4px;
+      font-size: 0.8rem;
+      margin: 0.15rem;
+    }
+    .list-box {
+      max-height: 160px;
+      overflow-y: auto;
+      background: #0d1117;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.5rem;
+      font-size: 0.85rem;
+    }
+    .status-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 1rem;
+      border-left: 4px solid var(--accent);
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, monospace; }
+  </style>
+</head>
+<body>
+
+  <h1>Programmable Playlist &amp; Sleep Scheduler</h1>
+
+  <!-- NOW PLAYING / TRANSPORT -->
+  <div class="card status-bar">
+    <div>
+      <div id="nowPlaying" style="font-weight:600; font-size:1.05rem;">Stopped</div>
+      <div id="blockStatus" class="mono" style="color:var(--muted); font-size:0.85rem;">Load local files &amp; build a schedule to begin</div>
+    </div>
+    <div class="row" style="margin:0;">
+      <button class="primary" id="btnStart">Start Schedule</button>
+      <button id="btnSkipTrack">Next Track</button>
+      <button id="btnFadeNext">Fade to Next Block</button>
+      <button class="danger" id="btnStop">Stop</button>
+    </div>
+  </div>
+
+  <!-- FILE LOADER & JSON CONFIG -->
+  <div class="card">
+    <h3>1. Local Library &amp; JSON Config</h3>
+    <div class="row">
+      <label>
+        <strong>Load Audio / MIDI Files:</strong>
+        <input type="file" id="fileInput" multiple accept="audio/*,.mid,.midi" />
+      </label>
+      <label>
+        <strong>Load Folder:</strong>
+        <input type="file" id="folderInput" webkitdirectory directory multiple />
+      </label>
+    </div>
+    <div class="row">
+      <button id="btnExportJson">Save Config (.json)</button>
+      <label>
+        Import Config (.json):
+        <input type="file" id="jsonInput" accept=".json" />
+      </label>
+      <span id="fileCount" class="mono" style="color:var(--muted);">0 files loaded</span>
+    </div>
+  </div>
+
+  <div class="grid">
+    <!-- PLAYLIST BUILDER -->
+    <div class="card">
+      <h3>2. Playlists</h3>
+      <div class="row">
+        <input type="text" id="newPlaylistName" placeholder="e.g. comedy, study, midi-sleep" />
+        <button id="btnCreatePlaylist">Create Playlist</button>
+      </div>
+      <div class="row">
+        <select id="playlistSelect"></select>
+        <button id="btnAddSelected">Add Checked Files &rarr;</button>
+        <button class="danger" id="btnDeletePlaylist">Delete</button>
+      </div>
+      <div style="font-size:0.8rem; color:var(--muted); margin-bottom:0.3rem;">Loaded Files (check to assign):</div>
+      <div id="fileLibraryList" class="list-box"></div>
+      <div style="font-size:0.8rem; color:var(--muted); margin:0.6rem 0 0.3rem;">Tracks in Selected Playlist:</div>
+      <div id="playlistTracksList" class="list-box"></div>
+    </div>
+
+    <!-- SCHEDULE BUILDER -->
+    <div class="card">
+      <h3>3. Programmable Schedule Blocks</h3>
+      <div style="font-size:0.8rem; color:var(--muted); margin-bottom:0.4rem;">
+        Hold Ctrl/Cmd to select multiple playlists to pool together randomly:
+      </div>
+      <div class="row">
+        <select id="blockPlaylists" multiple size="4" style="min-width:160px;"></select>
+        <div>
+          <div class="row">
+            <select id="blockMode">
+              <option value="time">Minutes</option>
+              <option value="tracks">Track Count</option>
+            </select>
+            <input type="number" id="blockLimit" value="60" min="1" style="width:85px;" />
+          </div>
+          <div class="row">
+            <label style="font-size:0.85rem;">Fade-out (sec):
+              <input type="number" id="fadeSec" value="4" min="0" max="30" style="width:65px;" />
+            </label>
+          </div>
+          <button class="primary" id="btnAddBlock">+ Add Block</button>
+        </div>
+      </div>
+      <div id="scheduleList" class="list-box" style="max-height:210px;"></div>
+    </div>
+  </div>
+
+  <audio id="htmlAudio" crossorigin="anonymous"></audio>
+
+<script>
+(() => {
+  // =========================================================================
+  // 1. PURE STATE & SERIALIZABLE CONFIG
+  // =========================================================================
+  const state = {
+    filesByName: new Map(), // filename -> File object (runtime only)
+    playlists: {},          // { [name]: string[] } (serializable)
+    schedule: [],           // [{ sources: string[], mode: 'time'|'tracks', limit: number }]
+    fadeDuration: 4,
+    // Playback runtime state
+    isPlaying: false,
+    isFading: false,
+    currentBlockIdx: 0,
+    blockEndTime: 0,
+    tracksPlayedInBlock: 0,
+    shuffleBag: [],
+    currentObjectUrl: null
+  };
+
+  // =========================================================================
+  // 2. STANDARD MIDI FILE (SMF) BINARY PARSER
+  // =========================================================================
+  function parseMidiFile(arrayBuffer) {
+    const view = new DataView(arrayBuffer);
+    let pos = 0;
+
+    const readStr = (len) => {
+      let s = '';
+      for (let i = 0; i < len; i++) s += String.fromCharCode(view.getUint8(pos++));
+      return s;
+    };
+    const readU32 = () => { const v = view.getUint32(pos); pos += 4; return v; };
+    const readU16 = () => { const v = view.getUint16(pos); pos += 2; return v; };
+    const readU8  = () => view.getUint8(pos++);
+    const readVLQ = () => {
+      let val = 0, b;
+      do {
+        b = readU8();
+        val = (val << 7) | (b & 0x7f);
+      } while (b & 0x80);
+      return val;
+    };
+
+    if (readStr(4) !== 'MThd') throw new Error('Invalid MIDI header');
+    const headerLen = readU32();
+    const format = readU16();
+    const numTracks = readU16();
+    const division = readU16();
+    pos += headerLen - 6;
+
+    const ppq = (division & 0x8000) ? 480 : division;
+    const rawEvents = [];
+
+    for (let t = 0; t < numTracks; t++) {
+      if (pos >= view.byteLength) break;
+      const chunkType = readStr(4);
+      const chunkLen = readU32();
+      const trackEnd = pos + chunkLen;
+      if (chunkType !== 'MTrk') { pos = trackEnd; continue; }
+
+      let absTick = 0;
+      let runningStatus = 0;
+
+      while (pos < trackEnd) {
+        absTick += readVLQ();
+        let status = view.getUint8(pos);
+        if (status < 0x80) {
+          status = runningStatus;
+        } else {
+          pos++;
+          if (status < 0xf0) runningStatus = status;
+        }
+
+        if (status === 0xff) {
+          const metaType = readU8();
+          const len = readVLQ();
+          if (metaType === 0x51 && len === 3) {
+            const usPerBeat = (readU8() << 16) | (readU8() << 8) | readU8();
+            rawEvents.push({ tick: absTick, type: 'tempo', usPerBeat });
+          } else {
+            pos += len;
+          }
+        } else if (status === 0xf0 || status === 0xf7) {
+          pos += readVLQ();
+        } else {
+          const cmd = status & 0xf0;
+          const ch = status & 0x0f;
+          const d1 = readU8();
+          const d2 = (cmd === 0xc0 || cmd === 0xd0) ? 0 : readU8();
+          if (cmd === 0x90 && d2 > 0) {
+            rawEvents.push({ tick: absTick, type: 'on', ch, note: d1, vel: d2 / 127 });
+          } else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) {
+            rawEvents.push({ tick: absTick, type: 'off', ch, note: d1 });
+          }
+        }
+      }
+      pos = trackEnd;
+    }
+
+    // Sort chronologically and convert ticks -> seconds using tempo map
+    rawEvents.sort((a, b) => a.tick - b.tick);
+    let currentTempo = 500000; // Default 120 BPM
+    let lastTick = 0;
+    let currentTime = 0;
+    const timedEvents = [];
+
+    for (const ev of rawEvents) {
+      const deltaTicks = ev.tick - lastTick;
+      currentTime += (deltaTicks / ppq) * (currentTempo / 1_000_000);
+      lastTick = ev.tick;
+      if (ev.type === 'tempo') {
+        currentTempo = ev.usPerBeat;
+      } else {
+        timedEvents.push({ time: currentTime, ...ev });
+      }
+    }
+
+    return {
+      events: timedEvents,
+      duration: currentTime + 1.0
+    };
+  }
+
+  // =========================================================================
+  // 3. UNIFIED WEB AUDIO ENGINE (HTMLAudio + Polyphonic MIDI Synth + Fade)
+  // =========================================================================
+  class UnifiedAudioEngine {
+    constructor(audioEl) {
+      this.audioEl = audioEl;
+      this.ctx = null;
+      this.masterGain = null;
+      this.midiTimer = null;
+      this.activeVoices = new Map();
+      this.midiTrack = null;
+      this.midiStartTime = 0;
+      this.midiCursor = 0;
+      this.onEndedCallback = null;
+    }
+
+    ensureContext() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AudioCtx();
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.connect(this.ctx.destination);
+
+        const mediaSrc = this.ctx.createMediaElementSource(this.audioEl);
+        mediaSrc.connect(this.masterGain);
+      }
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+    }
+
+    stopCurrent() {
+      this.audioEl.pause();
+      if (this.midiTimer) {
+        clearInterval(this.midiTimer);
+        this.midiTimer = null;
+      }
+      const now = this.ctx ? this.ctx.currentTime : 0;
+      for (const [, voice] of this.activeVoices) {
+        try {
+          voice.gain.gain.cancelScheduledValues(now);
+          voice.gain.gain.setTargetAtTime(0.0001, now, 0.03);
+          voice.osc.stop(now + 0.1);
+        } catch (_) {}
+      }
+      this.activeVoices.clear();
+      this.midiTrack = null;
+    }
+
+    resetGain() {
+      this.ensureContext();
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setValueAtTime(1.0, now);
+    }
+
+    fadeOut(durationSec) {
+      this.ensureContext();
+      return new Promise((resolve) => {
+        if (durationSec <= 0) {
+          this.stopCurrent();
+          resolve();
+          return;
+        }
+        const now = this.ctx.currentTime;
+        this.masterGain.gain.cancelScheduledValues(now);
+        this.masterGain.gain.setValueAtTime(Math.max(this.masterGain.gain.value, 0.01), now);
+        this.masterGain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+        setTimeout(() => {
+          this.stopCurrent();
+          resolve();
+        }, durationSec * 1000);
+      });
+    }
+
+    async playFile(file, onEnded) {
+      this.ensureContext();
+      this.stopCurrent();
+      this.resetGain();
+      this.onEndedCallback = onEnded;
+
+      const isMidi = /\.(mid|midi)$/i.test(file.name);
+      if (isMidi) {
+        const buf = await file.arrayBuffer();
+        this.midiTrack = parseMidiFile(buf);
+        this.midiStartTime = this.ctx.currentTime + 0.05;
+        this.midiCursor = 0;
+
+        this.midiTimer = setInterval(() => {
+          const elapsed = this.ctx.currentTime - this.midiStartTime;
+          const lookahead = elapsed + 0.12;
+
+          while (
+            this.midiCursor < this.midiTrack.events.length &&
+            this.midiTrack.events[this.midiCursor].time <= lookahead
+          ) {
+            const ev = this.midiTrack.events[this.midiCursor++];
+            const when = this.midiStartTime + ev.time;
+            if (ev.type === 'on') this.triggerMidiNoteOn(ev.ch, ev.note, ev.vel, when);
+            else if (ev.type === 'off') this.triggerMidiNoteOff(ev.ch, ev.note, when);
+          }
+
+          if (elapsed >= this.midiTrack.duration) {
+            this.stopCurrent();
+            if (this.onEndedCallback) this.onEndedCallback();
+          }
+        }, 40);
+      } else {
+        if (state.currentObjectUrl) URL.revokeObjectURL(state.currentObjectUrl);
+        state.currentObjectUrl = URL.createObjectURL(file);
+        this.audioEl.src = state.currentObjectUrl;
+        this.audioEl.onended = () => {
+          if (this.onEndedCallback) this.onEndedCallback();
+        };
+        await this.audioEl.play();
+      }
+    }
+
+    triggerMidiNoteOn(ch, note, vel, when) {
+      if (ch === 9) return; // Skip GM percussion channel for gentle synth playback
+      const key = `${ch}:${note}`;
+      this.triggerMidiNoteOff(ch, note, when);
+
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const env = this.ctx.createGain();
+
+      osc.type = note < 55 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(440 * Math.pow(2, (note - 69) / 12), when);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1400, when);
+
+      const peak = Math.min(0.18, vel * 0.16);
+      env.gain.setValueAtTime(0.0001, when);
+      env.gain.linearRampToValueAtTime(peak, when + 0.02);
+      env.gain.exponentialRampToValueAtTime(Math.max(0.001, peak * 0.6), when + 0.4);
+
+      osc.connect(filter);
+      filter.connect(env);
+      env.connect(this.masterGain);
+
+      osc.start(when);
+      this.activeVoices.set(key, { osc, gain: env });
+    }
+
+    triggerMidiNoteOff(ch, note, when) {
+      const key = `${ch}:${note}`;
+      const voice = this.activeVoices.get(key);
+      if (!voice) return;
+      try {
+        voice.gain.gain.cancelScheduledValues(when);
+        voice.gain.gain.setTargetAtTime(0.0001, when, 0.06);
+        voice.osc.stop(when + 0.35);
+      } catch (_) {}
+      this.activeVoices.delete(key);
+    }
+  }
+
+  const engine = new UnifiedAudioEngine(document.getElementById('htmlAudio'));
+
+  // =========================================================================
+  // 4. SHUFFLE BAG & BLOCK SCHEDULER
+  // =========================================================================
+  function refillShuffleBag(sourcePlaylists) {
+    const pool = [];
+    for (const plName of sourcePlaylists) {
+      const tracks = state.playlists[plName] || [];
+      for (const fileName of tracks) {
+        if (state.filesByName.has(fileName)) pool.push(fileName);
+      }
+    }
+    // Fisher-Yates shuffle
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    state.shuffleBag = pool;
+  }
+
+  function nextTrackFromCurrentBlock() {
+    const block = state.schedule[state.currentBlockIdx];
+    if (!block) return null;
+    if (state.shuffleBag.length === 0) refillShuffleBag(block.sources);
+    if (state.shuffleBag.length === 0) return null;
+    const fileName = state.shuffleBag.pop();
+    return state.filesByName.get(fileName);
+  }
+
+  async function startBlock(idx) {
+    if (idx >= state.schedule.length) {
+      stopAll('Schedule complete.');
+      return;
+    }
+    state.currentBlockIdx = idx;
+    state.tracksPlayedInBlock = 0;
+    state.shuffleBag = [];
+    const block = state.schedule[idx];
+    if (block.mode === 'time') {
+      state.blockEndTime = Date.now() + block.limit * 60 * 1000;
+    }
+    await playNextInBlock();
+  }
+
+  async function playNextInBlock() {
+    if (!state.isPlaying) return;
+    const block = state.schedule[state.currentBlockIdx];
+    if (!block) return stopAll('No valid block.');
+
+    if (block.mode === 'tracks' && state.tracksPlayedInBlock >= block.limit) {
+      await transitionToNextBlock();
+      return;
+    }
+
+    const file = nextTrackFromCurrentBlock();
+    if (!file) {
+      document.getElementById('nowPlaying').textContent = 'No matching loaded files in block!';
+      return;
+    }
+
+    document.getElementById('nowPlaying').textContent = `Playing: ${file.name}`;
+    await engine.playFile(file, () => {
+      state.tracksPlayedInBlock++;
+      playNextInBlock();
+    });
+  }
+
+  async function transitionToNextBlock() {
+    if (state.isFading || !state.isPlaying) return;
+    state.isFading = true;
+    document.getElementById('nowPlaying').textContent = 'Fading out to next block...';
+    await engine.fadeOut(state.fadeDuration);
+    state.isFading = false;
+    if (state.isPlaying) {
+      await startBlock(state.currentBlockIdx + 1);
+    }
+  }
+
+  function stopAll(msg = 'Stopped') {
+    state.isPlaying = false;
+    state.isFading = false;
+    engine.stopCurrent();
+    document.getElementById('nowPlaying').textContent = msg;
+    document.getElementById('blockStatus').textContent = 'Idle';
+  }
+
+  // Master clock check (handles both HTML5 Audio and MIDI timers)
+  setInterval(() => {
+    if (!state.isPlaying) return;
+    const block = state.schedule[state.currentBlockIdx];
+    if (!block) return;
+
+    const label = `Block ${state.currentBlockIdx + 1}/${state.schedule.length} [${block.sources.join(' + ')}]`;
+    if (block.mode === 'time') {
+      const remMs = Math.max(0, state.blockEndTime - Date.now());
+      const mins = Math.floor(remMs / 60000);
+      const secs = Math.floor((remMs % 60000) / 1000);
+      document.getElementById('blockStatus').textContent =
+        `${label} — Time left: ${mins}m ${String(secs).padStart(2, '0')}s`;
+
+      if (remMs <= state.fadeDuration * 1000 && !state.isFading) {
+        transitionToNextBlock();
+      }
+    } else {
+      document.getElementById('blockStatus').textContent =
+        `${label} — Track ${state.tracksPlayedInBlock + 1} of ${block.limit}`;
+    }
+  }, 300);
+
+  // =========================================================================
+  // 5. UI WIRING & JSON PERSISTENCE
+  // =========================================================================
+  function renderAll() {
+    document.getElementById('fileCount').textContent = `${state.filesByName.size} files loaded`;
+
+    // File Library checkboxes
+    const libEl = document.getElementById('fileLibraryList');
+    libEl.innerHTML = '';
+    for (const [name] of state.filesByName) {
+      const lbl = document.createElement('label');
+      lbl.style.display = 'block';
+      lbl.innerHTML = `<input type="checkbox" value="${name.replace(/"/g, '&quot;')}" /> ${name}`;
+      libEl.appendChild(lbl);
+    }
+
+    // Playlist dropdowns
+    const plSelect = document.getElementById('playlistSelect');
+    const blockPl = document.getElementById('blockPlaylists');
+    const prevSel = plSelect.value;
+    plSelect.innerHTML = '';
+    blockPl.innerHTML = '';
+
+    for (const name of Object.keys(state.playlists)) {
+      const opt1 = new Option(name, name);
+      const opt2 = new Option(name, name);
+      plSelect.add(opt1);
+      blockPl.add(opt2);
+    }
+    if (state.playlists[prevSel]) plSelect.value = prevSel;
+
+    // Selected playlist tracks
+    const tracksEl = document.getElementById('playlistTracksList');
+    tracksEl.innerHTML = '';
+    const activePl = plSelect.value;
+    if (activePl && state.playlists[activePl]) {
+      state.playlists[activePl].forEach((t, idx) => {
+        const div = document.createElement('div');
+        const missing = !state.filesByName.has(t) ? ' (not loaded)' : '';
+        div.innerHTML = `${t}${missing} <a href="#" data-idx="${idx}" style="color:var(--danger)">[x]</a>`;
+        div.querySelector('a').onclick = (e) => {
+          e.preventDefault();
+          state.playlists[activePl].splice(idx, 1);
+          renderAll();
+        };
+        tracksEl.appendChild(div);
+      });
+    }
+
+    // Schedule list
+    const schedEl = document.getElementById('scheduleList');
+    schedEl.innerHTML = '';
+    state.schedule.forEach((b, i) => {
+      const div = document.createElement('div');
+      div.style.padding = '0.3rem 0';
+      div.style.borderBottom = '1px solid var(--border)';
+      const unit = b.mode === 'time' ? `${b.limit} min` : `${b.limit} tracks`;
+      div.innerHTML = `<strong>#${i + 1}</strong> [${b.sources.join(', ')}] &rarr; ${unit}
+        <a href="#" style="color:var(--danger); float:right;">[remove]</a>`;
+      div.querySelector('a').onclick = (e) => {
+        e.preventDefault();
+        state.schedule.splice(i, 1);
+        renderAll();
+      };
+      schedEl.appendChild(div);
+    });
+  }
+
+  function ingestFiles(fileList) {
+    for (const f of fileList) {
+      if (f.type.startsWith('audio/') || /\.(mp3|ogg|wav|flac|m4a|mid|midi)$/i.test(f.name)) {
+        state.filesByName.set(f.name, f);
+      }
+    }
+    renderAll();
+  }
+
+  document.getElementById('fileInput').onchange = (e) => ingestFiles(e.target.files);
+  document.getElementById('folderInput').onchange = (e) => ingestFiles(e.target.files);
+  document.getElementById('playlistSelect').onchange = renderAll;
+
+  document.getElementById('btnCreatePlaylist').onclick = () => {
+    const name = document.getElementById('newPlaylistName').value.trim();
+    if (!name) return;
+    if (!state.playlists[name]) state.playlists[name] = [];
+    document.getElementById('newPlaylistName').value = '';
+    renderAll();
+    document.getElementById('playlistSelect').value = name;
+    renderAll();
+  };
+
+  document.getElementById('btnDeletePlaylist').onclick = () => {
+    const name = document.getElementById('playlistSelect').value;
+    if (name) delete state.playlists[name];
+    renderAll();
+  };
+
+  document.getElementById('btnAddSelected').onclick = () => {
+    const pl = document.getElementById('playlistSelect').value;
+    if (!pl) return alert('Create or select a playlist first.');
+    const checked = [...document.querySelectorAll('#fileLibraryList input:checked')].map(cb => cb.value);
+    for (const f of checked) {
+      if (!state.playlists[pl].includes(f)) state.playlists[pl].push(f);
+    }
+    renderAll();
+  };
+
+  document.getElementById('btnAddBlock').onclick = () => {
+    const sources = [...document.getElementById('blockPlaylists').selectedOptions].map(o => o.value);
+    const mode = document.getElementById('blockMode').value;
+    const limit = parseInt(document.getElementById('blockLimit').value, 10) || 1;
+    state.fadeDuration = parseFloat(document.getElementById('fadeSec').value) || 0;
+    if (sources.length === 0) return alert('Select at least one playlist for the block.');
+    state.schedule.push({ sources, mode, limit });
+    renderAll();
+  };
+
+  document.getElementById('btnExportJson').onclick = () => {
+    const config = {
+      fadeDuration: parseFloat(document.getElementById('fadeSec').value) || 4,
+      playlists: state.playlists,
+      schedule: state.schedule
+    };
+    const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'sleep-schedule-config.json';
+    a.click();
+  };
+
+  document.getElementById('jsonInput').onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const data = JSON.parse(await file.text());
+    state.playlists = data.playlists || {};
+    state.schedule = data.schedule || [];
+    state.fadeDuration = data.fadeDuration ?? 4;
+    document.getElementById('fadeSec').value = state.fadeDuration;
+    renderAll();
+  };
+
+  document.getElementById('btnStart').onclick = async () => {
+    if (state.schedule.length === 0) return alert('Add at least one schedule block first.');
+    state.fadeDuration = parseFloat(document.getElementById('fadeSec').value) || 0;
+    state.isPlaying = true;
+    await startBlock(0);
+  };
+
+  document.getElementById('btnSkipTrack').onclick = () => {
+    if (state.isPlaying) {
+      state.tracksPlayedInBlock++;
+      playNextInBlock();
+    }
+  };
+
+  document.getElementById('btnFadeNext').onclick = () => {
+    if (state.isPlaying) transitionToNextBlock();
+  };
+
+  document.getElementById('btnStop').onclick = () => stopAll('Stopped');
+})();
+</script>
+</body>
+</html>
